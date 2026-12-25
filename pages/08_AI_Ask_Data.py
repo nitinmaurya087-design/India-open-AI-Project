@@ -1,4 +1,4 @@
-"""AI Ask Data — Verified DuckDB SQL Query Interface."""
+"""AI Ask Data — Verified & SQL-Guarded DuckDB Query Interface."""
 
 import duckdb
 import streamlit as st
@@ -6,14 +6,15 @@ import streamlit as st
 from components.layout import init_global_filters, render_page_header
 from components.theme import inject_theme
 from src.config import PROCESSED_DIR
+from src.sql_guard import validate_readonly_sql
 
 inject_theme()
 init_global_filters()
 
 render_page_header(
     "AI Ask Data",
-    "Query verified DuckDB tables directly; answers are strictly grounded in SQL results.",
-    badge="DuckDB Grounded",
+    "Strict SELECT-only DuckDB interface over approved analytical tables; rejects unsafe SQL.",
+    badge="SQL-Guarded & Grounded",
 )
 
 PRESET_QUERIES = {
@@ -23,17 +24,21 @@ PRESET_QUERIES = {
 }
 
 choice = st.selectbox("Select a Verified Analytical Question", list(PRESET_QUERIES.keys()))
-sql = st.text_area("Executable DuckDB SQL (Read-Only)", value=PRESET_QUERIES[choice], height=100)
+sql = st.text_area("Executable DuckDB SQL (SELECT-only, allowlisted tables)", value=PRESET_QUERIES[choice], height=100)
 
 if st.button("Run Verified Query", type="primary"):
-    db_path = PROCESSED_DIR / "zippto.duckdb"
-    if not db_path.exists():
-        st.error("DuckDB warehouse not found. Run `python -m src.cleaning` first.")
+    ok, reason = validate_readonly_sql(sql)
+    if not ok:
+        st.error(f"Query rejected by SQL security guard: {reason}")
     else:
-        try:
-            con = duckdb.connect(str(db_path), read_only=True)
-            df_res = con.execute(sql).df()
-            con.close()
-            st.dataframe(df_res, use_container_width=True, hide_index=True)
-        except Exception as exc:
-            st.error(f"SQL Execution Error: {exc}")
+        db_path = PROCESSED_DIR / "zippto.duckdb"
+        if not db_path.exists():
+            st.error("DuckDB warehouse not found.")
+        else:
+            try:
+                con = duckdb.connect(str(db_path), read_only=True)
+                df_res = con.execute(sql).df()
+                con.close()
+                st.dataframe(df_res, use_container_width=True, hide_index=True)
+            except Exception as exc:
+                st.error(f"SQL Execution Error: {exc}")

@@ -173,7 +173,10 @@ def build_duckdb_warehouse() -> dict[str, Any]:
         cost_sheet = json.load(f)
 
     db_path = PROCESSED_DIR / "zippto.duckdb"
-    con = duckdb.connect(str(db_path))
+    tmp_path = PROCESSED_DIR / "zippto.duckdb.tmp"
+    if tmp_path.exists():
+        tmp_path.unlink()
+    con = duckdb.connect(str(tmp_path))
 
     con.register("df_orders", cleaned["cleaned_orders"])
     con.register("df_refunds", cleaned["cleaned_refunds"])
@@ -212,6 +215,8 @@ LEFT JOIN experiment_assignment e ON o.customer_id = e.customer_id;
     (SQL_DIR / "views.sql").write_text(views_sql.strip() + "\n", encoding="utf-8")
     con.execute(views_sql)
     con.close()
+    import os
+    os.replace(tmp_path, db_path)
 
     return {
         "db_path": str(db_path),

@@ -33,11 +33,31 @@ def get_dataset_status() -> dict[str, Any]:
 
 
 def extract_uploaded_zip(uploaded_file: Any) -> tuple[bool, str]:
-    """Extract a user-supplied dataset ZIP into data/raw/extracted/."""
+    """Safely extract a user-supplied dataset ZIP into data/raw/extracted/ (anti-ZIP-Slip)."""
+    max_files = 50
+    max_total_bytes = 200 * 1024 * 1024  # 200 MB
     try:
         EXTRACTED_DIR.mkdir(parents=True, exist_ok=True)
+        base_dir = EXTRACTED_DIR.resolve()
         with zipfile.ZipFile(uploaded_file, "r") as zf:
-            zf.extractall(EXTRACTED_DIR)
+            infos = zf.infolist()
+            if len(infos) > max_files:
+                return False, f"Archive rejected: too many entries ({len(infos)} > {max_files})."
+            total_size = sum(info.file_size for info in infos)
+            if total_size > max_total_bytes:
+                return False, "Archive rejected: uncompressed size exceeds 200 MB limit."
+            for info in infos:
+                if info.is_dir():
+                    continue
+                member_path = Path(info.filename)
+                if member_path.is_absolute() or ".." in member_path.parts:
+                    return False, f"Archive rejected: unsafe path '{info.filename}'."
+                target = (base_dir / member_path).resolve()
+                if not str(target).startswith(str(base_dir)):
+                    return False, f"Archive rejected: path traversal detected in '{info.filename}'."
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, target.open("wb") as dst:
+                    dst.write(src.read())
         status = get_dataset_status()
         if status["ready"]:
             return True, "Dataset extracted and all expected files verified."
@@ -45,6 +65,8 @@ def extract_uploaded_zip(uploaded_file: Any) -> tuple[bool, str]:
             False,
             f"Extracted ZIP, but missing expected files: {', '.join(status['missing_files'])}",
         )
+    except zipfile.BadZipFile:
+        return False, "Invalid or corrupted ZIP archive."
     except Exception as exc:
         return False, f"Failed to extract ZIP: {exc}"
 
