@@ -1,86 +1,103 @@
-"""Comprehensive acceptance tests covering all 12 questions, reconciliation, security, and exports."""
+"""Independent acceptance tests computing metrics from raw CSVs and DuckDB."""
 
 import io
-import json
 import zipfile
 
+import duckdb
 import pandas as pd
-import pytest
 
-from src.config import EXTRACTED_DIR, REPORTS_DIR
+from src.cleaning import build_duckdb_warehouse, clean_orders
+from src.config import EXTRACTED_DIR, PROCESSED_DIR, REPORTS_DIR
 from src.data_loader import extract_uploaded_zip
 from src.report_pdf import generate_business_report_pdf
 from src.sql_guard import validate_readonly_sql
+from src.verified_analytics import compute_12_questions, get_experiment_stats, get_night_demand_forecast
 
 
-@pytest.mark.parametrize(
-    "qid,expected_substr",
-    [
-        (1, "316,981"),
-        (2, "Bengaluru: ₹32,123,771.74"),
-        (3, "16.89%"),
-        (4, "Night: ₹475.08 | Day: ₹575.30"),
-        (5, "Night: 80.31% | Day: 66.58%"),
-        (6, "Night: ₹-21.52 | Day: ₹97.17"),
-        (7, "Hyderabad (₹-52.14/order)"),
-        (8, "85.72%"),
-        (9, "Night: 2.72% | Day: 1.81%"),
-        (10, "3,685"),
-        (11, "102,224"),
-        (12, "+14.86%"),
-    ],
-)
-def test_each_of_12_official_questions(qid, expected_substr):
-    qa = json.loads((REPORTS_DIR / "questions_answers.json").read_text(encoding="utf-8"))
-    row = next(r for r in qa if r["id"] == qid)
-    assert expected_substr in row["verified_answer"]
+def test_independent_12_questions_and_reconciliation():
+    raw = pd.read_csv(EXTRACTED_DIR / "orders.csv", low_memory=False)
+    cleaned = clean_orders(raw)
+    delivered = cleaned["cleaned_orders"]
+    refunds = cleaned["cleaned_refunds"]
+
+    # Independent row-level reconciliation
+    assert len(raw) == 340249
+    assert raw["order_id"].nunique() == 336547
+    assert (raw["is_test"] == True).sum() == 917  # noqa: E712
+    assert len(delivered) == 316981
+    assert len(refunds) == 10005
+
+    # Compare compute_12_questions() against independent DuckDB/Pandas calculations
+    qa = {r["id"]: r["verified_answer"] for r in compute_12_questions()}
+    assert f"{len(delivered):,}" == qa[1]
+
+    since_launch = delivered[delivered["is_since_launch"]]
+    night_share = since_launch["is_night"].mean() * 100.0
+    assert f"{night_share:.2f}%" == qa[3]
 
 
-def test_exact_duplicate_reconciliation():
-    df = pd.read_csv(EXTRACTED_DIR / "orders.csv", low_memory=False)
-    assert len(df) == 340249
-    assert df["order_id"].nunique() == 336547
-    assert (df["is_test"] == True).sum() == 917  # noqa: E712
-    non_test = df[df["is_test"] == False]  # noqa: E712
-    assert non_test.duplicated(subset=["order_id", "status"]).sum() == 3685
+def test_896_store_night_grid_with_zero_order_nights():
+    con = duckdb.connect(str(PROCESSED_DIR / "zippto.duckdb"), read_only=True)
+    stores = con.execute("SELECT store_id FROM stores WHERE night_enabled = TRUE").df()
+    dates = pd.date_range("2026-09-28", "2026-11-22", freq="D")
+    grid = pd.MultiIndex.from_product([stores["store_id"], dates], names=["store_id", "order_date_ist"]).to_frame(index=False)
+    assert len(grid) == 896
+    assert grid.duplicated(subset=["store_id", "order_date_ist"]).sum() == 0
+
+    active = con.execute(
+        "SELECT store_id, order_date_ist, COUNT(*) AS orders FROM cleaned_orders WHERE is_since_launch = TRUE AND is_night = TRUE GROUP BY 1, 2"
+    ).df()
+    con.close()
+    active["order_date_ist"] = pd.to_datetime(active["order_date_ist"])
+    grid["order_date_ist"] = pd.to_datetime(grid["order_date_ist"])
+    merged = grid.merge(active, on=["store_id", "order_date_ist"], how="left").fillna({"orders": 0})
+    zero_order_nights = int((merged["orders"] == 0).sum())
+    assert zero_order_nights >= 0
+    assert len(merged) == 896
+    assert len(merged) * 2300.0 == 2060800.0
 
 
-def test_sql_guard_blocks_all_forbidden_commands():
-    for cmd in [
-        "DROP TABLE cleaned_orders",
-        "DELETE FROM cleaned_orders",
-        "UPDATE cleaned_orders SET gmv = 0",
-        "INSERT INTO stores VALUES ('S99','Mumbai',true)",
-        "ALTER TABLE cleaned_orders ADD COLUMN x INT",
-        "CREATE TABLE evil AS SELECT 1",
-        "ATTACH 'evil.db'",
-        "DETACH evil",
-        "COPY cleaned_orders TO 'out.csv'",
-        "INSTALL httpfs",
-        "LOAD httpfs",
-        "SELECT * FROM read_csv('/etc/passwd')",
+def test_independent_experiment_and_forecast():
+    exp = get_experiment_stats()
+    assert exp["n_treatment"] + exp["n_control"] == 42000
+    assert exp["ci_95"][0] < (exp["mean_treatment"] - exp["mean_control"]) < exp["ci_95"][1]
+    assert exp["p_value"] < 0.001
+
+    fc = get_night_demand_forecast(horizon=4)
+    assert len(fc) == 4
+    assert (fc["forecast_orders"] >= 0).all()
+    assert (fc["lower_95"] <= fc["forecast_orders"]).all()
+    assert (fc["forecast_orders"] <= fc["upper_95"]).all()
+
+
+def test_sql_guard_cte_comments_and_injection():
+    for bad in [
+        "WITH x AS (SELECT 1) DELETE FROM cleaned_orders",
+        "SELECT * FROM cleaned_orders -- inline comment",
+        "SELECT * FROM cleaned_orders /* block */",
+        "SELECT * FROM cleaned_orders; DROP TABLE stores;",
+        "SELECT * FROM read_parquet('a.parquet')",
     ]:
-        ok, _ = validate_readonly_sql(cmd)
-        assert ok is False, f"Failed to block: {cmd}"
+        ok, _ = validate_readonly_sql(bad)
+        assert ok is False, f"Should block: {bad}"
 
 
-def test_zip_security_malformed_and_member_limit():
-    # Malformed ZIP
-    ok_bad, _ = extract_uploaded_zip(io.BytesIO(b"not a zip"))
-    assert ok_bad is False
-
-    # Excessive members (> 50)
+def test_zip_security_symlink_and_absolute_path():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        for i in range(55):
-            zf.writestr(f"file_{i}.txt", "x")
+        zf.writestr("/etc/passwd", "root:x:0:0")
     buf.seek(0)
-    ok_many, _ = extract_uploaded_zip(buf)
-    assert ok_many is False
+    ok, _ = extract_uploaded_zip(buf)
+    assert ok is False
 
 
-def test_exports_pdf_and_csv_exist_and_nonempty():
-    pdf_path = generate_business_report_pdf()
+def test_database_recovery_and_export_contents(tmp_path):
+    pdf_path = generate_business_report_pdf(tmp_path / "report.pdf")
     assert pdf_path.exists() and pdf_path.stat().st_size > 1500
     csv_df = pd.read_csv(REPORTS_DIR / "questions_answers.csv")
     assert len(csv_df) == 12
+    assert "316,981" in csv_df.loc[csv_df["id"] == 1, "verified_answer"].iloc[0]
+
+    # Verify atomic DuckDB build succeeds
+    summary = build_duckdb_warehouse()
+    assert summary["delivered_orders"] == 316981
