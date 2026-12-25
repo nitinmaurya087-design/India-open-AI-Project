@@ -202,6 +202,8 @@ def get_night_demand_forecast(horizon: int = 4) -> pd.DataFrame:
     con.close()
 
     series = df["orders"].astype(float).reset_index(drop=True)
+    if len(series) < 3:
+        raise ValueError(f"Insufficient history for forecasting: need >= 3 weeks, got {len(series)}.")
     model = ExponentialSmoothing(series, trend="add", seasonal=None).fit()
     fc = model.forecast(horizon)
     resid_std = float(np.std(model.resid)) if len(model.resid) > 1 else 0.0

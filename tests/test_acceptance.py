@@ -101,3 +101,15 @@ def test_database_recovery_and_export_contents(tmp_path):
     # Verify atomic DuckDB build succeeds
     summary = build_duckdb_warehouse()
     assert summary["delivered_orders"] == 316981
+
+
+def test_corrupt_duckdb_recovery(tmp_path, monkeypatch):
+    import src.cleaning as cl
+    monkeypatch.setattr(cl, "PROCESSED_DIR", tmp_path)
+    corrupt_db = tmp_path / "zippto.duckdb"
+    corrupt_db.write_bytes(b"corrupt_not_a_duckdb_file")
+    summary = cl.build_duckdb_warehouse()
+    assert summary["delivered_orders"] == 316981
+    con = duckdb.connect(str(corrupt_db), read_only=True)
+    assert con.execute("SELECT COUNT(*) FROM cleaned_orders").fetchone()[0] == 316981
+    con.close()
