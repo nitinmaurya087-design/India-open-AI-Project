@@ -53,3 +53,21 @@ def test_filtered_analytics_functions():
     assert len(get_hourly_metrics(filters)) > 0
     assert len(get_unit_economics_by_city(filters)) == 1
     assert get_retention_metrics(filters)["night_customers"] > 0
+
+
+def test_ask_data_preset_queries_pass_sql_guard():
+    from src.analytics import _build_where_clause
+
+    where = _build_where_clause(
+        {
+            "city": "Bengaluru",
+            "period": "Since Launch (Weeks 9–16)",
+            "hour_band": "All Hours",
+            "experiment_group": "All Groups",
+        }
+    )
+    q1 = f"SELECT city, COUNT(*) AS orders, ROUND(SUM(net_gmv), 2) AS net_gmv FROM v_order_economics WHERE {where} GROUP BY 1 ORDER BY 3 DESC;"
+    ok, reason = validate_readonly_sql(q1)
+    assert ok is True, reason
+    ok_drop, _ = validate_readonly_sql("DROP TABLE cleaned_orders;")
+    assert ok_drop is False
