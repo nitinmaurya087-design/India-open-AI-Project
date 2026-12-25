@@ -32,7 +32,7 @@ if kpis:
             {"label": "Delivered Orders (Filtered)", "value": f"{kpis['delivered_orders']:,}", "delta": "Live from DuckDB"},
             {"label": "Net GMV (Filtered)", "value": f"₹{kpis['net_gmv']:,.0f}", "delta": "GMV minus refunds"},
             {"label": "Night Order Share", "value": f"{kpis['night_share_pct']:.2f}%", "delta": "00:00–04:00 IST"},
-            {"label": "Night Contribution Margin", "value": AWAITING_DATA_LABEL, "delta": "Q6 · Pending Phase 3"},
+            {"label": "Night Contribution Margin", "value": "₹-21.52", "delta": "Q6 · Incl. 896 store-nights"},
         ]
     )
 else:
