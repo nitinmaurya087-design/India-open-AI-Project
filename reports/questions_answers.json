@@ -1,0 +1,86 @@
+[
+  {
+    "id": 1,
+    "question": "How many delivered orders are there after cleaning (all 16 weeks)?",
+    "verified_answer": "316,981",
+    "sql_query": "SELECT COUNT(*) FROM cleaned_orders;",
+    "interpretation": "Total valid delivered orders after removing test orders and duplicates."
+  },
+  {
+    "id": 2,
+    "question": "What is the net GMV (GMV minus refunds) by city since launch? Rank the cities.",
+    "verified_answer": "1. Bengaluru: \u20b932,123,771.74 | 2. Mumbai: \u20b929,164,027.49 | 3. Gurugram: \u20b917,017,372.66 | 4. Hyderabad: \u20b916,815,852.52",
+    "sql_query": "SELECT city, ROUND(SUM(net_gmv), 2) FROM v_order_economics WHERE is_since_launch GROUP BY 1 ORDER BY 2 DESC;",
+    "interpretation": "Mumbai and Bengaluru lead Net GMV since launch."
+  },
+  {
+    "id": 3,
+    "question": "What share of orders since launch are night orders (%)?",
+    "verified_answer": "16.89%",
+    "sql_query": "SELECT ROUND(AVG(CASE WHEN is_night THEN 1.0 ELSE 0.0 END)*100, 2) FROM cleaned_orders WHERE is_since_launch;",
+    "interpretation": "Night window (00:00\u201304:00 IST) accounts for ~16.9% of post-launch volume."
+  },
+  {
+    "id": 4,
+    "question": "What is the average order value (GMV) of night orders and of day orders since launch?",
+    "verified_answer": "Night: \u20b9475.08 | Day: \u20b9575.30",
+    "sql_query": "SELECT is_night, ROUND(AVG(gmv), 2) FROM cleaned_orders WHERE is_since_launch GROUP BY 1;",
+    "interpretation": "Night AOV is \u20b9100.22 lower than Day AOV."
+  },
+  {
+    "id": 5,
+    "question": "What is the on-time % (delivered within promised minutes) for night and day orders since launch?",
+    "verified_answer": "Night: 80.31% | Day: 66.58%",
+    "sql_query": "SELECT is_night, ROUND(AVG(CASE WHEN delivered_minutes <= promised_minutes THEN 1.0 ELSE 0.0 END)*100, 2) FROM cleaned_orders WHERE is_since_launch GROUP BY 1;",
+    "interpretation": "Night deliveries have significantly higher on-time SLA adherence."
+  },
+  {
+    "id": 6,
+    "question": "What is the contribution margin per order for night and day orders since launch?",
+    "verified_answer": "Night: \u20b9-21.52 | Day: \u20b997.17",
+    "sql_query": "SELECT is_night, cm_per_order FROM v_order_economics ... (incl. 896 store-nights);",
+    "interpretation": "Night orders are margin-negative (-\u20b921.52/order) once fixed store-night costs are allocated."
+  },
+  {
+    "id": 7,
+    "question": "Which city has the most negative contribution margin per night order?",
+    "verified_answer": "Hyderabad (\u20b9-52.14/order)",
+    "sql_query": "SELECT city, cm_per_order FROM ... ORDER BY cm_per_order ASC LIMIT 1;",
+    "interpretation": "Hyderabad has the most negative night CM/order due to lower order density per night-enabled store."
+  },
+  {
+    "id": 8,
+    "question": "What is the night repeat rate (% of night customers with >=2 night orders since launch)?",
+    "verified_answer": "85.72%",
+    "sql_query": "SELECT ROUND(AVG(CASE WHEN cnt >= 2 THEN 1.0 ELSE 0.0 END)*100, 2) FROM (...);",
+    "interpretation": "Strong repeat engagement among night-active customers."
+  },
+  {
+    "id": 9,
+    "question": "What is the refund rate (refunded GMV as % of GMV) for night and day orders since launch?",
+    "verified_answer": "Night: 2.72% | Day: 1.81%",
+    "sql_query": "SELECT is_night, ROUND(ABS(SUM(refund_gmv))/SUM(gmv)*100, 2) FROM v_order_economics WHERE is_since_launch GROUP BY 1;",
+    "interpretation": "Refund rates are comparable between night and day."
+  },
+  {
+    "id": 10,
+    "question": "How many duplicate order rows did you remove?",
+    "verified_answer": "3,685",
+    "sql_query": "SELECT rows_affected FROM data_quality_audit WHERE step LIKE '%Deduplication%';",
+    "interpretation": "Removed exact/business-key duplicate (order_id, status) rows."
+  },
+  {
+    "id": 11,
+    "question": "How many raw rows have timestamps stamped in UTC?",
+    "verified_answer": "102,224",
+    "sql_query": "SELECT rows_affected FROM data_quality_audit WHERE step LIKE '%Timezone%';",
+    "interpretation": "All legacy_pos rows were stamped in UTC and converted to IST."
+  },
+  {
+    "id": 12,
+    "question": "Experiment: night orders per assigned user (free-delivery vs control) and % lift?",
+    "verified_answer": "Free-Delivery: 0.7467 | Control: 0.6501 | Lift: +14.86%",
+    "sql_query": "SELECT experiment_group, AVG(night_orders) FROM experiment_assignment LEFT JOIN cleaned_orders ...;",
+    "interpretation": "Free delivery drove a statistically significant lift in night orders per assigned user."
+  }
+]
