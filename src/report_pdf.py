@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fpdf import FPDF
+from fpdf import FPDF, XPos, YPos
 
 from src.config import REPORTS_DIR
 from src.verified_analytics import compute_12_questions, get_experiment_stats
@@ -41,14 +41,14 @@ def generate_business_report_pdf(output_path: Path | None = None) -> Path:
 
     # Title
     pdf.set_font("Helvetica", "B", 18)
-    pdf.cell(0, 10, "Zippto Night Owl - Business Intelligence & Experiment Report", ln=True)
+    pdf.cell(0, 10, "Zippto Night Owl - Business Intelligence & Experiment Report", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "", 10)
-    pdf.cell(0, 6, "Generated from verified DuckDB analytical tables | Confidential Executive Deliverable", ln=True)
+    pdf.cell(0, 6, "Generated from verified DuckDB analytical tables | Confidential Executive Deliverable", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(4)
 
     # 1. CFO Decision Memo
     pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 8, "1. One-Page CFO Decision Memo (Conditional GO / Optimize)", ln=True)
+    pdf.cell(0, 8, "1. One-Page CFO Decision Memo (Conditional GO / Optimize)", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "", 10)
     memo_lines = [
         "Recommendation: CONDITIONAL GO - Retain Night Owl in Bengaluru & Mumbai; restructure Hyderabad & Gurugram.",
@@ -63,7 +63,7 @@ def generate_business_report_pdf(output_path: Path | None = None) -> Path:
 
     # 2. 12 Business Questions
     pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 8, "2. Verified 12 Business Questions & SQL", ln=True)
+    pdf.cell(0, 8, "2. Verified 12 Business Questions & SQL", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "", 9)
     for item in qa_list:
         pdf.set_font("Helvetica", "B", 9)
@@ -75,7 +75,7 @@ def generate_business_report_pdf(output_path: Path | None = None) -> Path:
     # 3. Honest AI Judgment
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 8, "3. Honest AI Judgment & Verification", ln=True)
+    pdf.cell(0, 8, "3. Honest AI Judgment & Verification", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "", 10)
     pdf.multi_cell(
         pdf.epw,
